@@ -1,0 +1,306 @@
+/** a link, or a folder of links: `items` set and `url` empty */
+export type Shortcut = { title: string; url: string; items?: Shortcut[] };
+
+export const isFolder = (s: Shortcut) => Array.isArray(s.items);
+/** how many links a list holds, folders opened up */
+export const countLinks = (list: Shortcut[]): number =>
+    list.reduce((n, s) => n + (s.items ? countLinks(s.items) : 1), 0);
+
+export type Settings = {
+    /** blur in px for the balatro shader background */
+    balatroBlur: number;
+    /** CRT scanlines and phosphor mask on the balatro background */
+    balatroCrt: boolean;
+    /** barrel curve on the balatro CRT */
+    balatroCrtCurve: boolean;
+    /** apply CRT effect on top of blur instead of blurring the CRT */
+    balatroCrtOverBlur: boolean;
+    /** CRT scanline intensity multiplier */
+    balatroCrtScanlines: number;
+    /** CRT phosphor mask intensity multiplier */
+    balatroCrtMask: number;
+    /** CRT phosphor bloom & halation intensity multiplier */
+    balatroCrtBloom: number;
+    /** CRT analog noise & interference multiplier */
+    balatroCrtNoise: number;
+    /** CRT vignette intensity multiplier */
+    balatroCrtVignette: number;
+    /** CRT barrel curve strength multiplier */
+    balatroCrtCurveAmount: number;
+    /** interactive Balatro Ace of Spades drag card */
+    balatroCard: boolean;
+    /** apply CRT scanlines and phosphor grille onto the Balatro card */
+    balatroCardCrt: boolean;
+    clock: boolean;
+    hour12: boolean;
+    seconds: boolean;
+    browserTheme: boolean;
+    /** seed for browser colors when no BrowserThemeColor policy is set (unmanaged browsers) */
+    themeColor: string;
+    bangs: boolean;
+    /** the search bar on the page; when off it shows up once you type */
+    searchShown: boolean;
+    /** where searches go: the browser's own engine, one from engines.ts, or "custom" */
+    engine: string;
+    /** custom engine's search URL, with %s for the query */
+    customEngine: string;
+    /** suggestions from the engine while typing (asks the engine's server) */
+    suggestions: boolean;
+    /** a result line under the search for math and unit conversions */
+    answers: boolean;
+    /** where the card, search and shortcuts sit across the page */
+    align: "left" | "center" | "right";
+    /** vertical offset in px for card, search and shortcuts together */
+    verticalOffset: number;
+    /** search bar width in px */
+    searchWidth: number;
+    /** shortcut tile scale */
+    shortcutScale: number;
+    /** focus mode: only the card and search bar */
+    quiet: boolean;
+    /** shortcuts and the top bar fade out after a few idle seconds */
+    idleFade: boolean;
+    /** looks against speed: "performance" drops glass blur and transitions */
+    effects: "performance" | "balanced" | "beauty";
+    /** the Effects slider was moved by hand: never switched to Speed on our own then */
+    effectsChosen: boolean;
+    /** Speed was switched on automatically (perf.ts) */
+    effectsAuto: boolean;
+    shortcuts: boolean;
+    lockShortcuts: boolean;
+    shortcutTitles: boolean;
+    /** 1–9 open the matching shortcut */
+    shortcutKeys: boolean;
+    /** paint all icons in one color */
+    iconTint: boolean;
+    /** "accent", "text" or a hex color */
+    tintColor: string;
+    iconStyle: "plain" | "contained";
+    links: Shortcut[];
+    topSites: boolean;
+    /** tabs closed recently, from the sessions API (optional permission) */
+    recentTabs: boolean;
+    weather: boolean;
+    city: string;
+    fahrenheit: boolean;
+};
+
+export const defaults: Settings = {
+    balatroBlur: 0,
+    balatroCrt: false,
+    balatroCrtCurve: false,
+    balatroCrtOverBlur: true,
+    balatroCrtScanlines: 1,
+    balatroCrtMask: 1,
+    balatroCrtBloom: 1,
+    balatroCrtNoise: 1,
+    balatroCrtVignette: 1,
+    balatroCrtCurveAmount: 1,
+    balatroCard: true,
+    balatroCardCrt: true,
+    effects: "balanced",
+    effectsChosen: false,
+    effectsAuto: false,
+    clock: true,
+    hour12: false,
+    seconds: false,
+    browserTheme: true,
+    themeColor: "#de443b",
+    bangs: true,
+    searchShown: true,
+    engine: "browser",
+    customEngine: "",
+    suggestions: false,
+    answers: true,
+    align: "center",
+    verticalOffset: 52,
+    searchWidth: 600,
+    shortcutScale: 1,
+    quiet: false,
+    idleFade: false,
+    shortcuts: true,
+    lockShortcuts: false,
+    shortcutTitles: true,
+    shortcutKeys: true,
+    iconTint: false,
+    tintColor: "accent",
+    iconStyle: "plain",
+    links: [
+        { title: "GitHub", url: "https://github.com/" },
+        { title: "YouTube", url: "https://www.youtube.com/" },
+    ],
+    topSites: false,
+    recentTabs: false,
+    weather: false,
+    city: "",
+    fahrenheit: false,
+};
+
+const KEY = "settings";
+const hasChrome = typeof chrome !== "undefined" && !!chrome.storage?.sync;
+
+const MIRROR = "settings-mirror";
+
+const MAX_DEPTH = 3;
+
+function cleanLinks(list: Shortcut[], depth = 0): Shortcut[] {
+    return list.flatMap((link) => {
+        if (Array.isArray(link?.items) && depth < MAX_DEPTH)
+            return [{ title: String(link.title ?? ""), url: "", items: cleanLinks(link.items, depth + 1) }];
+        const url = typeof link?.url === "string" ? normalizeUrl(link.url) : null;
+        return url ? [{ title: String(link.title ?? ""), url }] : [];
+    });
+}
+
+export function normalize(raw: Record<string, unknown> | null | undefined): Settings {
+    const settings = { ...defaults, ...(raw ?? {}) } as Settings;
+    if (!["performance", "balanced", "beauty"].includes(settings.effects)) settings.effects = defaults.effects;
+    // imported backups go through here too: only links that open as pages
+    settings.links = Array.isArray(settings.links) ? cleanLinks(settings.links) : [...defaults.links];
+    return settings;
+}
+
+/**
+ * Synchronous first guess from a localStorage mirror of the synced settings, so the first
+ * frame already has the right logo, background and widgets instead of the defaults.
+ */
+export function loadCached(): Settings {
+    try {
+        return normalize(JSON.parse(localStorage.getItem(MIRROR) ?? "null"));
+    } catch {
+        return { ...defaults };
+    }
+}
+
+// what the stores hold now, in a fixed key order: opening a tab must not write anything
+let stored = "";
+const canon = (settings: Settings) => JSON.stringify(normalize(settings as unknown as Record<string, unknown>));
+
+export async function load(): Promise<Settings> {
+    try {
+        const raw = hasChrome
+            ? (await chrome.storage.sync.get(KEY))[KEY]
+            : JSON.parse(localStorage.getItem(MIRROR) ?? "null");
+        const settings = normalize(raw);
+        stored = canon(settings);
+        return settings;
+    } catch {
+        return loadCached();
+    }
+}
+
+// the old runtime-downloaded bang cache is no longer used; dropped once, not on every tab
+if (hasChrome && !localStorage.getItem("bangs-dropped")) {
+    chrome.storage.local
+        .remove("bangs")
+        .then(() => localStorage.setItem("bangs-dropped", "1"))
+        .catch(() => {});
+}
+
+// chrome.storage.sync allows ~120 writes a minute: typing a city must not spend them, and
+// neither must a page that is reloaded over and over. Only real changes are written, and a
+// burst of them as one write after it settles. The local mirror is cheap, so it is immediate.
+let latest: Settings | null = null;
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+async function flush() {
+    clearTimeout(timer);
+    const settings = latest;
+    latest = null;
+    if (!settings || !hasChrome) return;
+    const json = canon(settings);
+    if (json === stored) return;
+    stored = json;
+    try {
+        await chrome.storage.sync.set({ [KEY]: settings });
+    } catch {
+        stored = ""; // over quota or offline: the next change tries again
+    }
+}
+
+if (typeof addEventListener !== "undefined") addEventListener("pagehide", () => void flush());
+
+export function save(settings: Settings) {
+    const plain = $state.snapshot(settings);
+    const json = canon(plain);
+    if (!hasChrome && json === stored) return;
+    try {
+        if (localStorage.getItem(MIRROR) !== json) localStorage.setItem(MIRROR, json);
+    } catch {}
+    if (!hasChrome) return void (stored = json);
+    latest = plain;
+    clearTimeout(timer);
+    if (json !== stored) timer = setTimeout(flush, 500);
+}
+
+const SAFE_SCHEMES = ["http:", "https:", "chrome:", "helium:", "about:"];
+
+export function normalizeUrl(input: string) {
+    const s = input.trim();
+    if (!s) return null;
+    try {
+        const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(s) ? s : `https://${s}`);
+        // a pasted list or a backup must not slip in javascript: or data: links
+        return SAFE_SCHEMES.includes(url.protocol) ? url.toString() : null;
+    } catch {
+        return null;
+    }
+}
+
+/** Icon from the browser's own favicon cache, so typing sends no requests. */
+export function favicon(origin: string, size = 18) {
+    if (typeof chrome === "undefined" || !chrome.runtime?.id) return "";
+    const url = new URL(chrome.runtime.getURL("/_favicon/"));
+    url.searchParams.set("pageUrl", origin);
+    url.searchParams.set("size", String(Math.ceil(size * (devicePixelRatio || 1))));
+    return url.toString();
+}
+
+/** shortcuts from a JSON list (`[{ name, url }]` or `{ shortcuts: [...] }`) or plain text, one `[name] url` per line */
+export function parseShortcuts(text: string): Shortcut[] {
+    const make = (title: string | undefined, raw: unknown) => {
+        const url = typeof raw === "string" ? normalizeUrl(raw) : null;
+        if (!url) return [];
+        return [{ title: title?.trim() || new URL(url).hostname.replace(/^www\./, ""), url }];
+    };
+    let json: unknown;
+    try {
+        json = JSON.parse(text);
+    } catch {
+        return text.split("\n").flatMap((line) => {
+            const [first, ...rest] = line.trim().split(/\s+/);
+            return rest.length ? make(first, rest.at(-1)) : make(undefined, first);
+        });
+    }
+    const yasd = (json as { yasd?: Yasd } | null)?.yasd;
+    if (Array.isArray(yasd?.bookmarks)) return fromYasd(yasd!, make);
+    const list = Array.isArray(json) ? json : Array.isArray((json as { shortcuts?: unknown })?.shortcuts) ? (json as { shortcuts: unknown[] }).shortcuts : [];
+    return list.flatMap((x: { title?: string; name?: string; url?: unknown }) => make(x?.title || x?.name, x?.url));
+}
+
+type Yasd = {
+    bookmarks: { id?: string; title?: string; url?: unknown; index?: number; folderid?: string }[];
+    folders?: { id: string; title?: string; index?: number; parentFolderid?: string | null }[];
+};
+
+/** Yet Another Speed Dial's export: bookmarks and folders by parent id, rebuilt as a tree */
+function fromYasd(yasd: Yasd, make: (title: string | undefined, raw: unknown) => Shortcut[]): Shortcut[] {
+    const folders = yasd.folders ?? [];
+    const ids = new Set(folders.map((f) => f.id));
+    const byIndex = (a: { index?: number }, b: { index?: number }) => (a.index ?? 0) - (b.index ?? 0);
+    // a folder's parent that isn't exported (the speed dial root itself) means the top level
+    const within = (parent: string | null | undefined, id: string | null) => (parent && ids.has(parent) ? parent : null) === id;
+    const build = (id: string | null, depth: number): Shortcut[] => {
+        const here = [
+            ...folders.filter((f) => within(f.parentFolderid, id)).map((f) => ({ index: f.index, folder: f })),
+            ...yasd.bookmarks.filter((b) => within(b.folderid, id)).map((b) => ({ index: b.index, bookmark: b })),
+        ].sort(byIndex);
+        return here.flatMap((node) => {
+            if ("bookmark" in node) return make(node.bookmark.title, node.bookmark.url);
+            if (depth >= MAX_DEPTH) return [];
+            const items = build(node.folder.id, depth + 1);
+            return items.length ? [{ title: node.folder.title?.trim() || "Folder", url: "", items }] : [];
+        });
+    };
+    return build(null, 0);
+}
